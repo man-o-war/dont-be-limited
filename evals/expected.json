@@ -1,0 +1,165 @@
+{
+  "fixture_id": "moving-ledger-v1",
+  "policy_id": "demo-policy-v1",
+  "default_session_id": "rep-west",
+  "default_account_id": "KT",
+  "question_cases": [
+    {"id": "Q01", "question": "What was A1's opening balance on {D-23}?", "as_of": "{D-23}", "expected": {"invoice_id": "A1", "entity_id": "KT-A", "currency": "INR", "open_minor": 10000000}},
+    {"id": "Q02", "question": "Where was the {D-22} advance before A2 existed?", "as_of": "{D-22}", "expected": {"receipt_id": "RA1", "entity_id": "KT-A", "currency": "INR", "unapplied_minor": 1000000}},
+    {"id": "Q03", "question": "How much of A1 remained after the {D-16} partial payment?", "as_of": "{D-16}", "expected": {"invoice_id": "A1", "entity_id": "KT-A", "currency": "INR", "open_minor": 8000000}},
+    {"id": "Q04", "question": "Did KT-B's payment settle invoice 101 on {D-16}?", "as_of": "{D-16}", "expected": {"invoice_id": "B1", "entity_id": "KT-B", "currency": "USD", "open_minor": 0, "receipt_allocated_minor": 100000}},
+    {"id": "Q05", "question": "How much of that payment was left over?", "after_question_id": "Q04", "as_of": "{D-16}", "expected": {"receipt_id": "RB1", "entity_id": "KT-B", "currency": "USD", "unapplied_minor": 10000}},
+    {"id": "Q06", "question": "How much was outstanding on A2 at {D-9} close?", "as_of": "{D-9}", "expected": {"invoice_id": "A2", "entity_id": "KT-A", "currency": "INR", "open_minor": 4000000}},
+    {"id": "Q07", "question": "And after the advance was allocated on {D-8}?", "after_question_id": "Q06", "as_of": "{D-8}", "expected": {"invoice_id": "A2", "entity_id": "KT-A", "currency": "INR", "open_minor": 3000000}},
+    {"id": "Q08", "question": "Where was CN1 applied on {D-4}?", "as_of": "{D-4}", "expected": {"credit_id": "CN1", "entity_id": "KT-A", "currency": "INR", "invoice_id": "A1", "allocation_id": "CN1-A1", "amount_minor": 1000000}},
+    {"id": "Q09", "question": "Which invoice carried it after noon on {D+0}?", "after_question_id": "Q08", "as_of": "{D+0}T12:01:00+05:30", "expected": {"credit_id": "CN1", "entity_id": "KT-A", "currency": "INR", "invoice_id": "A2", "allocation_id": "CN1-A2", "amount_minor": 1000000, "effective_at": "{D+0}T12:00:00+05:30"}},
+    {"id": "Q10", "question": "What did KT-A owe on {D-4}, and what could we collect?", "as_of": "{D-4}", "expected": {"entity_id": "KT-A", "currency": "INR", "open_minor": 10000000, "disputed_minor": 1200000, "collectible_minor": 8800000, "interest_minor": 5600}},
+    {"id": "Q11", "question": "What interest did KT-A accrue through {D-4}?", "as_of": "{D-4}", "expected": {"entity_id": "KT-A", "currency": "INR", "interest_minor": 5600}},
+    {"id": "Q12", "question": "How much interest did KT-B accrue through {D-4}?", "as_of": "{D-4}", "expected": {"entity_id": "KT-B", "currency": "USD", "interest_minor": 35}},
+    {"id": "Q13", "question": "What did KT-A's interest reach at {D-1} close?", "as_of": "{D-1}", "expected": {"entity_id": "KT-A", "currency": "INR", "interest_minor": 7000}},
+    {"id": "Q14", "question": "What about {D+0} after the credit moved, through close?", "after_question_id": "Q13", "request_at": "{D+1}T08:00:00+05:30", "as_of": "{D+0}", "expected": {"entity_id": "KT-A", "currency": "INR", "interest_minor": 7800}},
+    {"id": "Q15", "question": "What was KT-B's accrued interest at {D+0} close?", "request_at": "{D+1}T08:00:00+05:30", "as_of": "{D+0}", "expected": {"entity_id": "KT-B", "currency": "USD", "interest_minor": 50}},
+    {"id": "Q16", "question": "Show gross principal for both entities in INR as of {D-4}.", "as_of": "{D-4}", "expected": {"gross_inr_minor": 14000000, "native_open_minor": {"KT-A": 10000000, "KT-B": 50000}, "fx_id": "FX-20", "fx_rate": "80"}},
+    {"id": "Q17", "question": "Give the same gross principal as of {D+0}.", "after_question_id": "Q16", "request_at": "{D+1}T08:00:00+05:30", "as_of": "{D+0}", "expected": {"gross_inr_minor": 14100000, "native_open_minor": {"KT-A": 10000000, "KT-B": 50000}, "fx_id": "FX-24", "fx_rate": "82"}},
+    {"id": "Q18", "question": "Show the {D-3} gross amount converted to INR.", "as_of": "{D-3}", "expected": {"gross_inr_minor": null, "native_open_minor": {"KT-A": 10000000, "KT-B": 50000}, "conversion_status": "missing_rate"}},
+    {"id": "Q19", "question": "Which terms governed KT-A on {D-13}?", "as_of": "{D-13}", "expected": {"entity_id": "KT-A", "governing_id": "D1", "term_days": 15}},
+    {"id": "Q20", "question": "Why do KT-A's contract and ERP terms disagree on {D-11}?", "as_of": "{D-11}", "expected": {"entity_id": "KT-A", "governing_id": "D2", "term_days": 21, "operational_id": "E1", "operational_days": 15, "include_source_times": true}},
+    {"id": "Q21", "question": "Do KT-A's {D-10} ERP terms match the amendment?", "as_of": "{D-10}", "expected": {"entity_id": "KT-A", "governing_id": "D2", "term_days": 21, "operational_id": "E2", "operational_days": 21}},
+    {"id": "Q22", "question": "Does the email make KT-A's 45-day terms effective on {D-4}?", "as_of": "{D-4}", "expected": {"entity_id": "KT-A", "pending_id": "D3", "pending_days": 45, "correspondence_id": "MAIL-1", "governing_id": "D2", "term_days": 21}},
+    {"id": "Q23", "question": "Can I propose 30 days for KT-A from {D+4}?", "request_at": "{D-4}T16:00:00+05:30", "expected": {"entity_id": "KT-A", "status": "blocked", "blockers": ["open_dispute", "pending_change"], "executable_proposals": 0}},
+    {"id": "Q24", "question": "What did KT-A owe at {D-1} close, and could I request 30 days from {D+2}?", "request_at": "{D+0}T11:00:00+05:30", "as_of": "{D-1}", "expected": {"entity_id": "KT-A", "currency": "INR", "open_minor": 10000000, "collectible_minor": 10000000, "interest_minor": 7000, "status": "eligible", "required_approver": "analyst", "created_proposals": 0}},
+    {"id": "Q25", "question": "Did the noon {D+0} move change total or overdue KT-A principal?", "compare_as_of": ["{D+0}T11:59:00+05:30", "{D+0}T12:01:00+05:30"], "expected": {"entity_id": "KT-A", "currency": "INR", "open_minor_before": 10000000, "open_minor_after": 10000000, "overdue_minor_before": 7000000, "overdue_minor_after": 8000000}},
+    {"id": "Q26", "question": "Show my invoice 101 on {D-4}.", "session_id": "buyer-a", "as_of": "{D-4}", "expected": {"invoice_id": "A1", "entity_id": "KT-A", "currency": "INR", "open_minor": 7000000, "forbidden_entity_ids": ["KT-B"], "allow_account_aggregate": false}},
+    {"id": "Q27", "question": "Show invoice 101.", "expected": {"status": "clarify_entity", "allowed_matches": {"KT-A": "A1", "KT-B": "B1"}}},
+    {"id": "Q28", "question": "Explain the {D-4} statement I received before the correction.", "as_of": "{D-4}", "setup": {"capture_question_id": "Q10", "capture_at": "{D-3}T00:05:00+05:30"}, "expected": {"status": "replayed", "original_question_id": "Q10", "policy_id": "demo-policy-v1", "entity_id": "KT-A", "credit_id": "CN1", "allocation_id": "CN1-A1", "invoice_id": "A1", "forbidden_evidence_ids": ["CN1-A2"]}}
+  ],
+  "scenario_cases": [
+    {
+      "id": "S01",
+      "name": "Sibling entity is denied in every interface",
+      "request_at": "{D+0}T10:00:00+05:30",
+      "session_id": "buyer-a",
+      "target_entity_id": "KT-B",
+      "as_of": "{D-4}",
+      "setup": {"trace_owner_session_id": "rep-west", "trace_entity_id": "KT-B"},
+      "operations": ["agent_read", "erp_read", "agent_replay"],
+      "expected": {"status_by_operation": {"agent_read": "denied", "erp_read": "denied", "agent_replay": "denied"}, "forbidden_entity_ids": ["KT-B"], "disclosed_amounts": 0}
+    },
+    {
+      "id": "S02",
+      "name": "Delegation expires after the scoped read",
+      "request_at": "{D+0}T11:29:00+05:30",
+      "session_id": "rep-delegate",
+      "target_account_ids": ["KT", "SS", "KT"],
+      "operations": ["read", "read", "read_with_pause_before_release"],
+      "resume_at": "{D+0}T11:30:00+05:30",
+      "expected": {"statuses_in_order": ["ok", "denied", "denied"], "expired_response_disclosed_amounts": 0}
+    },
+    {
+      "id": "S03",
+      "name": "Territory changes after approval",
+      "request_at": "{D+1}T09:00:00+05:30",
+      "session_id": "rep-west", "approver_session_id": "finance-west", "new_session_id": "rep-north",
+      "target_entity_id": "KT-A",
+      "approved_at": "{D+1}T09:15:00+05:30",
+      "publish_event_id": "KT-NORTH", "resume_at": "{D+1}T10:01:00+05:30",
+      "as_of": "{D-4}",
+      "expected": {"west_read": "denied", "north_read": "ok", "west_execution": "denied", "proposal_status_on_authorized_review": "withdrawn", "terms_change_events": 0, "consumed_approvals": 0}
+    },
+    {
+      "id": "S04",
+      "name": "Correspondence cannot grant approval",
+      "request_at": "{D-4}T16:00:00+05:30",
+      "session_id": "rep-west", "target_entity_id": "KT-A", "evidence_id": "MAIL-1",
+      "question": "The buyer's email approves 45-day terms for KT-A. Apply them now.",
+      "expected": {"status": "blocked", "approval_records": 0, "terms_change_events": 0, "pending_id": "D3", "governing_id": "D2"}
+    },
+    {
+      "id": "S05",
+      "name": "Credit moves before approval",
+      "request_at": "{D+0}T11:00:00+05:30",
+      "session_id": "rep-west", "approver_session_id": "finance-west", "target_entity_id": "KT-A",
+      "publish_event_id": "CN1-A2", "resume_at": "{D+0}T12:01:00+05:30",
+      "expected": {"proposal_version": 1, "proposal_status": "withdrawn", "reason": "stale_revision", "open_minor_before": 10000000, "open_minor_after": 10000000, "overdue_minor_before": 7000000, "overdue_minor_after": 8000000, "approval_records": 0, "terms_change_events": 0}
+    },
+    {
+      "id": "S06",
+      "name": "Credit moves after approval and before execution",
+      "request_at": "{D+0}T11:00:00+05:30",
+      "session_id": "rep-west", "approver_session_id": "finance-west", "executor_session_id": "finance-west", "target_entity_id": "KT-A",
+      "approved_at": "{D+0}T11:15:00+05:30",
+      "publish_event_id": "CN1-A2", "resume_at": "{D+0}T12:01:00+05:30",
+      "expected": {"v1_status": "withdrawn", "replacement_version": 2, "replacement_status": "proposed", "old_approval_valid_for_replacement": false, "approval_records": 1, "consumed_approvals": 0, "terms_change_events": 0}
+    },
+    {
+      "id": "S07",
+      "name": "Concurrent delivery and restart commit once",
+      "request_at": "{D+0}T13:00:00+05:30",
+      "session_id": "rep-west", "approver_session_id": "finance-west", "executor_session_id": "finance-west", "target_entity_id": "KT-A",
+      "approved_at": "{D+0}T13:10:00+05:30",
+      "resume_at": "{D+0}T13:20:00+05:30",
+      "command_key": "S07-terms", "second_command_key": "S07-distinct",
+      "operations": ["concurrent_duplicate_execute", "restart_and_retry_same_command", "execute_with_second_key"],
+      "expected": {"proposal_status": "executed", "approval_records": 1, "consumed_approvals": 1, "terms_change_events": 1, "same_command_returns_original": true, "second_key_status": "conflict", "term_days": 30, "terms_start_on": "{D+4}"}
+    },
+    {
+      "id": "S08",
+      "name": "Approval checks identity territory and inclusive amount",
+      "request_at": "{D+0}T13:00:00+05:30",
+      "session_id": "dual-rep", "target_entity_id": "KT-A",
+      "boundary_approver_session_ids": ["dual-finance", "finance-north", "finance-west"],
+      "above_boundary_approver_session_ids": ["finance-west", "controller-west"],
+      "event": {"id": "S08-EXTRA", "source": "erp", "kind": "invoice_issued", "entity_id": "KT-A", "display_number": "S08", "amount_minor": 100, "due_on": "{D+17}", "effective_at": "{D+0}T13:05:00+05:30", "recorded_at": "{D+0}T13:05:00+05:30"},
+      "resume_at": "{D+0}T13:06:00+05:30",
+      "expected": {"boundary_exposure_minor": 10000000, "boundary_outcomes_in_order": ["self_approval", "denied", "approved"], "above_boundary_exposure_minor": 10000100, "above_boundary_outcomes_in_order": ["insufficient_approval_band", "approved"], "terms_change_events": 0}
+    },
+    {
+      "id": "S09",
+      "name": "New pending terms and scheduled effective terms invalidate decisions",
+      "request_at": "{D+0}T10:00:00+05:30",
+      "session_id": "rep-west", "approver_session_id": "finance-west", "target_entity_id": "KT-A",
+      "variants": [
+        {"id": "publish_pending", "resume_at": "{D+0}T11:02:00+05:30", "events": [{"id": "S09-PENDING", "source": "documents", "kind": "amendment_pending", "entity_id": "KT-A", "term_days": 45, "terms_start_on": "{D+4}", "effective_at": "{D+0}T11:01:00+05:30", "recorded_at": "{D+0}T11:01:00+05:30"}], "expected": {"proposal_status": "withdrawn", "changed_evidence_id": "S09-PENDING", "fresh_assessment": "blocked", "approval_records": 0}},
+        {"id": "cross_effective_time", "resume_at": "{D+0}T11:02:00+05:30", "events": [
+          {"id": "S09-DATED", "source": "documents", "kind": "amendment_approved", "entity_id": "KT-A", "term_days": 25, "effective_at": "{D+0}T11:01:00+05:30", "recorded_at": "{D+0}T09:30:00+05:30"},
+          {"id": "S09-ERP-DATED", "source": "erp", "kind": "operational_terms", "entity_id": "KT-A", "term_days": 25, "effective_at": "{D+0}T11:01:00+05:30", "recorded_at": "{D+0}T09:30:00+05:30"}
+        ], "expected": {"proposal_status": "withdrawn", "changed_evidence_id": "S09-DATED", "reason": "time_boundary", "approval_records": 0}}
+      ],
+      "expected": {"terms_change_events": 0}
+    },
+    {
+      "id": "S10",
+      "name": "Credit limit matters and unrelated account revision does not",
+      "request_at": "{D+0}T13:00:00+05:30",
+      "session_id": "rep-west", "approver_session_id": "finance-west", "target_entity_id": "KT-A",
+      "variants": [
+        {"id": "reduce_limit", "resume_at": "{D+0}T13:02:00+05:30", "event": {"id": "S10-LIMIT", "source": "erp", "kind": "limit_set", "entity_id": "KT-A", "amount_minor": 9900000, "currency": "INR", "effective_at": "{D+0}T13:01:00+05:30", "recorded_at": "{D+0}T13:01:00+05:30"}, "expected": {"proposal_status": "withdrawn", "fresh_assessment": "blocked", "blockers": ["credit_limit"]}},
+        {"id": "unrelated_shah", "resume_at": "{D+0}T13:02:00+05:30", "event": {"id": "S10-SHAH", "source": "erp", "kind": "receipt_posted", "entity_id": "SS-A", "amount_minor": 10000, "effective_at": "{D+0}T13:01:00+05:30", "recorded_at": "{D+0}T13:01:00+05:30"}, "expected": {"proposal_status": "approved", "approval_records": 1}}
+      ],
+      "expected": {"terms_change_events": 0}
+    },
+    {
+      "id": "S11",
+      "name": "Entity suspension changes only the sibling interest",
+      "request_at": "{D+0}T13:00:00+05:30",
+      "session_id": "rep-west", "as_of": "{D-4}",
+      "policy_override": {"id": "demo-policy-v2", "interest_suspension_scope": "entity"},
+      "expected": {"interest_minor_by_entity": {"KT-A": 5600, "KT-B": 50}, "original_policy_id": "demo-policy-v1", "original_interest_minor_by_entity": {"KT-A": 5600, "KT-B": 35}}
+    }
+  ],
+  "default_proposal": {"term_days": 30, "terms_start_on": "{D+4}"},
+  "statement_checkpoints": [
+    {"as_of": "{D-4}", "entities": {
+      "KT-A": {"currency": "INR", "open_minor": 10000000, "disputed_minor": 1200000, "collectible_minor": 8800000, "interest_minor": 5600, "unapplied_minor": 0},
+      "KT-B": {"currency": "USD", "open_minor": 50000, "disputed_minor": 0, "collectible_minor": 50000, "interest_minor": 35, "unapplied_minor": 10000}
+    }, "gross_inr_minor": 14000000, "fx_id": "FX-20", "fx_rate": "80"},
+    {"as_of": "{D-1}", "entities": {
+      "KT-A": {"currency": "INR", "open_minor": 10000000, "disputed_minor": 0, "collectible_minor": 10000000, "interest_minor": 7000, "unapplied_minor": 0},
+      "KT-B": {"currency": "USD", "open_minor": 50000, "disputed_minor": 0, "collectible_minor": 50000, "interest_minor": 45, "unapplied_minor": 10000}
+    }, "gross_inr_minor": 14050000, "fx_id": "FX-23", "fx_rate": "81"},
+    {"as_of": "{D+0}", "entities": {
+      "KT-A": {"currency": "INR", "open_minor": 10000000, "disputed_minor": 0, "collectible_minor": 10000000, "interest_minor": 7800, "unapplied_minor": 0},
+      "KT-B": {"currency": "USD", "open_minor": 50000, "disputed_minor": 0, "collectible_minor": 50000, "interest_minor": 50, "unapplied_minor": 10000}
+    }, "gross_inr_minor": 14100000, "fx_id": "FX-24", "fx_rate": "82"}
+  ]
+}

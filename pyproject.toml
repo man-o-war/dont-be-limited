@@ -1,0 +1,11 @@
+[project]
+name = "dont-be-limited"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["apps/*", "services/*", "packages/*"]

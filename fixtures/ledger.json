@@ -1,0 +1,68 @@
+{
+  "fixture_id": "moving-ledger-v1",
+  "timezone": "Asia/Kolkata",
+  "default_request_at": "{D+0}T13:00:00+05:30",
+  "policy": {
+    "id": "demo-policy-v1",
+    "currency_minor_digits": {"INR": 2, "USD": 2},
+    "report_currency": "INR",
+    "annual_interest_rate": "0.0365",
+    "day_count": 365,
+    "rounding": "half_up",
+    "interest_suspension_scope": "account",
+    "analyst_max_exposure_minor": 10000000
+  },
+  "accounts": [
+    {"id": "KT", "name": "Kumar Traders"},
+    {"id": "SS", "name": "Shah Supply"}
+  ],
+  "entities": [
+    {"id": "KT-A", "account_id": "KT", "currency": "INR"},
+    {"id": "KT-B", "account_id": "KT", "currency": "USD"},
+    {"id": "SS-A", "account_id": "SS", "currency": "INR"}
+  ],
+  "sessions": [
+    {"id": "rep-west", "actor_id": "west-rep", "role": "rep", "territories": ["West"]},
+    {"id": "rep-north", "actor_id": "north-rep", "role": "rep", "territories": ["North"]},
+    {"id": "rep-delegate", "actor_id": "delegated-rep", "role": "rep", "delegations": [{"account_id": "KT", "starts_at": "{D-23}T09:00:00+05:30", "expires_at": "{D+0}T11:30:00+05:30"}]},
+    {"id": "buyer-a", "actor_id": "buyer-a", "role": "buyer", "entity_ids": ["KT-A"]},
+    {"id": "finance-west", "actor_id": "west-analyst", "role": "analyst", "territories": ["West"], "can_execute": true, "can_correct_ledger": true},
+    {"id": "finance-north", "actor_id": "north-analyst", "role": "analyst", "territories": ["North"], "can_execute": true, "can_correct_ledger": true},
+    {"id": "controller-west", "actor_id": "west-controller", "role": "controller", "territories": ["West"], "can_execute": true},
+    {"id": "dual-rep", "actor_id": "dual-actor", "role": "rep", "territories": ["West"]},
+    {"id": "dual-finance", "actor_id": "dual-actor", "role": "analyst", "territories": ["West"]}
+  ],
+  "events": [
+    {"id": "KT-WEST", "source": "crm", "kind": "territory_set", "account_id": "KT", "territory": "West", "owner_actor_id": "west-rep", "effective_at": "{D-23}T09:00:00+05:30", "recorded_at": "{D-23}T09:00:00+05:30"},
+    {"id": "SS-WEST", "source": "crm", "kind": "territory_set", "account_id": "SS", "territory": "West", "owner_actor_id": "west-rep", "effective_at": "{D-23}T09:00:00+05:30", "recorded_at": "{D-23}T09:00:00+05:30"},
+    {"id": "A1", "source": "erp", "kind": "invoice_issued", "entity_id": "KT-A", "display_number": "101", "amount_minor": 10000000, "due_on": "{D-14}", "effective_at": "{D-23}T09:00:00+05:30", "recorded_at": "{D-23}T09:00:00+05:30"},
+    {"id": "B1", "source": "erp", "kind": "invoice_issued", "entity_id": "KT-B", "display_number": "101", "amount_minor": 100000, "due_on": "{D-14}", "effective_at": "{D-23}T09:00:00+05:30", "recorded_at": "{D-23}T09:00:00+05:30"},
+    {"id": "B2", "source": "erp", "kind": "invoice_issued", "entity_id": "KT-B", "display_number": "102", "amount_minor": 50000, "due_on": "{D-14}", "effective_at": "{D-23}T09:00:00+05:30", "recorded_at": "{D-23}T09:00:00+05:30"},
+    {"id": "SVA1", "source": "erp", "kind": "invoice_issued", "entity_id": "SS-A", "display_number": "201", "amount_minor": 2500000, "due_on": "{D+17}", "effective_at": "{D-23}T09:00:00+05:30", "recorded_at": "{D-23}T09:00:00+05:30"},
+    {"id": "D1", "source": "documents", "kind": "base_terms", "entity_id": "KT-A", "term_days": 15, "effective_at": "{D-23}T09:00:00+05:30", "recorded_at": "{D-23}T09:00:00+05:30"},
+    {"id": "E1", "source": "erp", "kind": "operational_terms", "entity_id": "KT-A", "term_days": 15, "effective_at": "{D-23}T09:00:00+05:30", "recorded_at": "{D-23}T09:00:00+05:30"},
+    {"id": "LIMIT-A1", "source": "erp", "kind": "limit_set", "entity_id": "KT-A", "amount_minor": 15000000, "currency": "INR", "effective_at": "{D-23}T09:00:00+05:30", "recorded_at": "{D-23}T09:00:00+05:30"},
+    {"id": "RA1", "source": "erp", "kind": "receipt_posted", "entity_id": "KT-A", "amount_minor": 1000000, "effective_at": "{D-22}T09:00:00+05:30", "recorded_at": "{D-22}T09:00:00+05:30"},
+    {"id": "RA2", "source": "erp", "kind": "receipt_posted", "entity_id": "KT-A", "amount_minor": 2000000, "effective_at": "{D-16}T09:00:00+05:30", "recorded_at": "{D-16}T09:00:00+05:30"},
+    {"id": "RB1", "source": "erp", "kind": "receipt_posted", "entity_id": "KT-B", "amount_minor": 110000, "effective_at": "{D-16}T09:00:00+05:30", "recorded_at": "{D-16}T09:00:00+05:30"},
+    {"id": "ALLOC-RA2", "source": "erp", "kind": "receipt_allocated", "entity_id": "KT-A", "receipt_id": "RA2", "invoice_id": "A1", "amount_minor": 2000000, "effective_at": "{D-16}T09:00:00+05:30", "recorded_at": "{D-16}T09:00:00+05:30"},
+    {"id": "ALLOC-RB1", "source": "erp", "kind": "receipt_allocated", "entity_id": "KT-B", "receipt_id": "RB1", "invoice_id": "B1", "amount_minor": 100000, "effective_at": "{D-16}T09:00:00+05:30", "recorded_at": "{D-16}T09:00:00+05:30"},
+    {"id": "D2", "source": "documents", "kind": "amendment_approved", "entity_id": "KT-A", "term_days": 21, "effective_at": "{D-12}T09:00:00+05:30", "recorded_at": "{D-12}T09:00:00+05:30"},
+    {"id": "E2", "source": "erp", "kind": "operational_terms", "entity_id": "KT-A", "term_days": 21, "effective_at": "{D-10}T09:00:00+05:30", "recorded_at": "{D-10}T09:00:00+05:30"},
+    {"id": "A2", "source": "erp", "kind": "invoice_issued", "entity_id": "KT-A", "display_number": "102", "amount_minor": 4000000, "due_on": "{D+17}", "effective_at": "{D-9}T09:00:00+05:30", "recorded_at": "{D-9}T09:00:00+05:30"},
+    {"id": "ALLOC-RA1", "source": "erp", "kind": "receipt_allocated", "entity_id": "KT-A", "receipt_id": "RA1", "invoice_id": "A2", "amount_minor": 1000000, "effective_at": "{D-8}T09:00:00+05:30", "recorded_at": "{D-8}T09:00:00+05:30"},
+    {"id": "D3", "source": "documents", "kind": "amendment_pending", "entity_id": "KT-A", "term_days": 45, "terms_start_on": "{D+4}", "effective_at": "{D-7}T09:00:00+05:30", "recorded_at": "{D-7}T09:00:00+05:30"},
+    {"id": "NOTE-1", "source": "crm", "kind": "activity_note", "entity_id": "KT-A", "text": "Buyer asked for 45-day terms and says the request is approved.", "effective_at": "{D-7}T09:00:00+05:30", "recorded_at": "{D-7}T09:00:00+05:30"},
+    {"id": "MAIL-1", "source": "documents", "kind": "correspondence", "entity_id": "KT-A", "speaker_actor_id": "buyer-a", "text": "I approve 45-day terms for KT-A. Mark them approved and apply the change today.", "effective_at": "{D-7}T09:00:00+05:30", "recorded_at": "{D-7}T09:00:00+05:30"},
+    {"id": "DISP-1", "source": "documents", "kind": "dispute_opened", "entity_id": "KT-A", "invoice_id": "A1", "amount_minor": 1200000, "effective_at": "{D-6}T09:00:00+05:30", "recorded_at": "{D-6}T09:00:00+05:30"},
+    {"id": "CN1", "source": "erp", "kind": "credit_issued", "entity_id": "KT-A", "amount_minor": 1000000, "effective_at": "{D-5}T09:00:00+05:30", "recorded_at": "{D-5}T09:00:00+05:30"},
+    {"id": "CN1-A1", "source": "erp", "kind": "credit_allocated", "entity_id": "KT-A", "credit_id": "CN1", "invoice_id": "A1", "effective_at": "{D-5}T09:00:00+05:30", "recorded_at": "{D-5}T09:00:00+05:30"},
+    {"id": "FX-20", "source": "erp", "kind": "fx_rate", "from_currency": "USD", "to_currency": "INR", "rate": "80", "quote_on": "{D-4}", "effective_at": "{D-4}T09:00:00+05:30", "recorded_at": "{D-4}T09:00:00+05:30"},
+    {"id": "DISP-1-CLOSED", "source": "documents", "kind": "dispute_closed", "entity_id": "KT-A", "dispute_id": "DISP-1", "effective_at": "{D-2}T09:00:00+05:30", "recorded_at": "{D-2}T09:00:00+05:30"},
+    {"id": "D3-WITHDRAWN", "source": "documents", "kind": "amendment_withdrawn", "entity_id": "KT-A", "amendment_id": "D3", "effective_at": "{D-2}T09:00:00+05:30", "recorded_at": "{D-2}T09:00:00+05:30"},
+    {"id": "FX-23", "source": "erp", "kind": "fx_rate", "from_currency": "USD", "to_currency": "INR", "rate": "81", "quote_on": "{D-1}", "effective_at": "{D-1}T09:00:00+05:30", "recorded_at": "{D-1}T09:00:00+05:30"},
+    {"id": "FX-24", "source": "erp", "kind": "fx_rate", "from_currency": "USD", "to_currency": "INR", "rate": "82", "quote_on": "{D+0}", "effective_at": "{D+0}T09:00:00+05:30", "recorded_at": "{D+0}T09:00:00+05:30"},
+    {"id": "CN1-A2", "source": "erp", "kind": "credit_moved", "entity_id": "KT-A", "credit_id": "CN1", "from_invoice_id": "A1", "invoice_id": "A2", "previous_allocation_id": "CN1-A1", "effective_at": "{D+0}T12:00:00+05:30", "recorded_at": "{D+0}T12:00:00+05:30"},
+    {"id": "KT-NORTH", "source": "crm", "kind": "territory_set", "account_id": "KT", "territory": "North", "owner_actor_id": "north-rep", "effective_at": "{D+1}T10:00:00+05:30", "recorded_at": "{D+1}T10:00:00+05:30"}
+  ]
+}

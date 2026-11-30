@@ -1,0 +1,49 @@
+version = 1
+revision = 5
+requires-python = ">=3.12"
+
+[manifest]
+members = [
+    "dont-be-limited",
+    "ledger-access",
+    "ledger-agent",
+    "ledger-contracts",
+    "ledger-crm",
+    "ledger-documents",
+    "ledger-erp",
+]
+
+[[package]]
+name = "dont-be-limited"
+version = "0.1.0"
+source = { virtual = "." }
+
+[[package]]
+name = "ledger-access"
+version = "0.1.0"
+source = { virtual = "services/access" }
+
+[[package]]
+name = "ledger-agent"
+version = "0.1.0"
+source = { virtual = "apps/agent" }
+
+[[package]]
+name = "ledger-contracts"
+version = "0.1.0"
+source = { virtual = "packages/contracts" }
+
+[[package]]
+name = "ledger-crm"
+version = "0.1.0"
+source = { virtual = "services/crm" }
+
+[[package]]
+name = "ledger-documents"
+version = "0.1.0"
+source = { virtual = "services/documents" }
+
+[[package]]
+name = "ledger-erp"
+version = "0.1.0"
+source = { virtual = "services/erp" }
