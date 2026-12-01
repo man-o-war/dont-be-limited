@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
@@ -31,8 +32,11 @@ class Scope(AccountRef):
     entity_ids: list[str] | None = None
 
 
+Operation = Literal["read", "correct_ledger", "assess_terms"]
+
+
 class AccessCheck(Scope):
-    operation: Literal["read", "correct_ledger"] = "read"
+    operation: Operation = "read"
 
 
 class Grant(RequestModel):
@@ -40,7 +44,7 @@ class Grant(RequestModel):
     actor_id: str
     role: Literal["buyer", "rep", "analyst", "controller"]
     entity_ids: list[str]
-    operation: Literal["read", "correct_ledger"]
+    operation: Operation
     territory: str
     owner_actor_id: str
     authority_revision: str
@@ -84,9 +88,25 @@ class Event(BaseModel):
     entity_id: str | None = None
 
 
+class TermChange(RequestModel):
+    entity_id: str
+    term_days: int = Field(gt=0, le=365)
+    terms_start_on: date | None = None
+
+
 class SnapshotRequest(Scope):
     as_of: str | None = None
     reporting_currency: str | None = None
+    term_change: TermChange | None = None
+
+
+class SnapshotProof(RequestModel):
+    query: SnapshotRequest
+    basis: str
+
+
+class ValidateRequest(RequestModel):
+    snapshots: list[SnapshotProof] = Field(min_length=1, max_length=2)
 
 
 class EvidenceRequest(Scope):

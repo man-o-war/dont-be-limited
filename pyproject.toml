@@ -2,7 +2,7 @@
 name = "dont-be-limited"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["ledger-access", "ledger-contracts", "ledger-crm", "ledger-documents", "ledger-erp", "uvicorn>=0.34,<1"]
+dependencies = ["ledger-access", "ledger-agent", "ledger-contracts", "ledger-crm", "ledger-documents", "ledger-erp", "uvicorn>=0.34,<1"]
 
 [project.scripts]
 ledger-demo = "ledger_demo:main"
@@ -17,6 +17,7 @@ module-name = ["ledger_demo", "fixtures"]
 
 [tool.uv.sources]
 ledger-access = { workspace = true }
+ledger-agent = { workspace = true }
 ledger-contracts = { workspace = true }
 ledger-crm = { workspace = true }
 ledger-documents = { workspace = true }

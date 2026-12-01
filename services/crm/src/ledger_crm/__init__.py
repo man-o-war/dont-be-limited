@@ -9,6 +9,7 @@ from ledger_contracts.store import DIRECTORY_SQL, EVENTS_SQL, Store, seed_direct
 
 class ResolveRequest(RequestModel):
     reference: str = Field(min_length=1)
+    mentioned_ids: list[str] = Field(default_factory=list)
 
 
 def create_app(settings: Settings | None = None):
@@ -30,6 +31,7 @@ def create_app(settings: Settings | None = None):
     @app.post("/crm/resolve")
     async def resolve(request: ResolveRequest, token: Bearer):
         reference = request.reference.strip().casefold()
+        mentions = {value.casefold() for value in request.mentioned_ids}
         with store.transaction() as db:
             rows = db.execute(
                 """SELECT a.id, a.name, e.id AS entity_id
@@ -38,15 +40,24 @@ def create_app(settings: Settings | None = None):
                    ORDER BY a.id""",
                 (reference, reference, reference),
             ).fetchall()
+            explicit_targets = {
+                row["id"]: [
+                    entity["id"] for entity in db.execute(
+                        "SELECT id FROM entities WHERE account_id = ? ORDER BY id", (row["id"],),
+                    ) if entity["id"].casefold() in mentions
+                ]
+                for row in rows
+            } if mentions else {}
         if not rows:
             # Verify the session without returning directory matches.
             await runtime.authorize(token, Scope(account_id=""))
             raise HTTPException(403, "Operation denied")
         matches = []
         for row in rows:
+            entities = explicit_targets.get(row["id"]) or ([row["entity_id"]] if row["entity_id"] else None)
             try:
                 grant = await runtime.authorize(
-                    token, Scope(account_id=row["id"], entity_ids=[row["entity_id"]] if row["entity_id"] else None),
+                    token, Scope(account_id=row["id"], entity_ids=entities),
                 )
             except HTTPException as exc:
                 if exc.status_code != 403:

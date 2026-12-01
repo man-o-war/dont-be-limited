@@ -16,6 +16,7 @@ from secrets import token_urlsafe
 import httpx
 
 from fixtures import load_seed
+from ledger_agent.planner import MODEL_ENV_NAMES, configure_model, probe_model
 
 
 SERVICES = ("erp", "access", "crm", "documents")
@@ -80,13 +81,14 @@ async def bootstrap(client, urls, control_key, anchor_date=None, start_at=None):
     }
 
 
-def start_services(state_dir, processes):
+def start_services(state_dir, processes, model):
     control_key = token_urlsafe(32)
     service_keys = {name: token_urlsafe(32) for name in ("access", "crm", "documents")}
     with ExitStack() as stack:
         sockets = {}
         urls = {}
-        for name in SERVICES:
+        names = SERVICES + (("agent",) if model else ())
+        for name in names:
             bound = stack.enter_context(socket.socket())
             bound.bind(("127.0.0.1", 0))
             sockets[name] = bound
@@ -94,13 +96,20 @@ def start_services(state_dir, processes):
         for name, bound in sockets.items():
             fd = bound.fileno()
             env = {
-                **os.environ,
+                **{key: value for key, value in os.environ.items() if key not in MODEL_ENV_NAMES},
                 "LEDGER_DATABASE": str(state_dir / f"{name}.sqlite"),
                 "LEDGER_ERP_URL": urls["erp"],
                 "LEDGER_ACCESS_URL": urls["access"],
-                "LEDGER_CONTROL_KEY": control_key,
-                "LEDGER_SERVICE_KEY": service_keys[name if name != "erp" else "access"],
+                "LEDGER_CRM_URL": urls["crm"],
+                "LEDGER_DOCUMENTS_URL": urls["documents"],
             }
+            if name == "agent":
+                env.update(model.child_env())
+                for key in ("LEDGER_CONTROL_KEY", "LEDGER_SERVICE_KEY", "LEDGER_CRM_KEY", "LEDGER_DOCUMENTS_KEY"):
+                    env.pop(key, None)
+            else:
+                env["LEDGER_CONTROL_KEY"] = control_key
+                env["LEDGER_SERVICE_KEY"] = service_keys[name if name != "erp" else "access"]
             if name == "erp":
                 env["LEDGER_CRM_KEY"] = service_keys["crm"]
                 env["LEDGER_DOCUMENTS_KEY"] = service_keys["documents"]
@@ -113,7 +122,7 @@ def start_services(state_dir, processes):
 
 async def prepare(urls, processes, control_key, anchor_date, start_at):
     async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
-        pending = set(SERVICES)
+        pending = set(urls)
         async with asyncio.timeout(15):
             while pending:
                 if any(process.poll() is not None for process in processes):
@@ -143,6 +152,11 @@ def stop_services(processes):
 
 
 def run(args):
+    model = None
+    if not args.stand_ins_only:
+        model = configure_model()
+        asyncio.run(probe_model(model))
+        print(f"Verified model {model.provider}/{model.model}", flush=True)
     state_dir = args.state_dir.resolve()
     state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (state_dir / "launcher.lock").open("a") as lock:
@@ -155,7 +169,7 @@ def run(args):
         info_path.unlink(missing_ok=True)
         temporary_info.unlink(missing_ok=True)
         if args.reset:
-            for name in SERVICES:
+            for name in (*SERVICES, "agent"):
                 for suffix in ("", "-wal", "-shm", "-journal"):
                     (state_dir / f"{name}.sqlite{suffix}").unlink(missing_ok=True)
 
@@ -165,8 +179,10 @@ def run(args):
             sig: signal.signal(sig, lambda *_: stop.set()) for sig in (signal.SIGINT, signal.SIGTERM)
         }
         try:
-            urls, control_key = start_services(state_dir, processes)
+            urls, control_key = start_services(state_dir, processes, model)
             info = asyncio.run(prepare(urls, processes, control_key, args.anchor_date, args.at))
+            if model:
+                info["model"] = {"provider": model.provider, "id": model.model}
             temporary_info.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
             temporary_info.replace(info_path)
             for name, url in urls.items():
@@ -185,15 +201,18 @@ def run(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Start the four local ledger stand-ins")
+    parser = argparse.ArgumentParser(description="Start the local ledger agent and stand-ins")
     parser.add_argument("--state-dir", type=Path, default=Path("var/ledger-demo"))
-    parser.add_argument("--reset", action="store_true", help="Clear the four local demo databases")
+    parser.add_argument("--reset", action="store_true", help="Clear the local demo databases")
+    parser.add_argument("--stand-ins-only", action="store_true", help="Start the four stand-ins without a model")
     parser.add_argument("--anchor-date", type=date.fromisoformat, metavar="YYYY-MM-DD")
     parser.add_argument("--at", type=read_timestamp, metavar="TIMESTAMP")
     args = parser.parse_args()
     old_mask = os.umask(0o077)
     try:
         run(args)
+    except (EOFError, KeyboardInterrupt):
+        parser.exit(1, "ledger-demo: setup cancelled\n")
     except (OSError, RuntimeError, ValueError, httpx.HTTPError) as exc:
         parser.exit(1, f"ledger-demo: {exc}\n")
     finally:

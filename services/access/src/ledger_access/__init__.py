@@ -39,16 +39,25 @@ def create_app(settings: Settings | None = None):
                     tokens[session.id] = token
         return tokens
 
-    @app.post("/access/check", response_model=Grant)
-    async def check(request: AccessCheck, token: Bearer):
+    def load_session(token):
         with store.transaction() as db:
             row = db.execute("SELECT body FROM sessions WHERE token = ?", (token,)).fetchone()
         if row is None:
             raise HTTPException(401, "A valid session is required", headers={"WWW-Authenticate": "Bearer"})
-        session = Session.model_validate_json(row["body"])
+        return Session.model_validate_json(row["body"])
+
+    @app.post("/access/session")
+    def session_identity(token: Bearer):
+        return {"actor_id": load_session(token).actor_id}
+
+    @app.post("/access/check", response_model=Grant)
+    async def check(request: AccessCheck, token: Bearer):
+        session = load_session(token)
         if request.operation == "correct_ledger" and (
             session.role not in {"analyst", "controller"} or not session.can_correct_ledger
         ):
+            raise HTTPException(403, "Operation denied")
+        if request.operation == "assess_terms" and session.role != "rep":
             raise HTTPException(403, "Operation denied")
         result = await runtime.post(
             f"{settings.erp_url}/internal/erp/context", {"account_id": request.account_id},

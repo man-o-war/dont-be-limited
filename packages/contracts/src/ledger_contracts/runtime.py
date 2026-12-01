@@ -21,6 +21,8 @@ class Settings:
     service_key: str = ""
     crm_key: str = ""
     documents_key: str = ""
+    crm_url: str = ""
+    documents_url: str = ""
 
     @classmethod
     def from_env(cls):
@@ -28,10 +30,12 @@ class Settings:
             database=Path(os.environ["LEDGER_DATABASE"]),
             erp_url=os.environ["LEDGER_ERP_URL"],
             access_url=os.environ["LEDGER_ACCESS_URL"],
-            control_key=os.environ["LEDGER_CONTROL_KEY"],
+            control_key=os.environ.get("LEDGER_CONTROL_KEY", ""),
             service_key=os.environ.get("LEDGER_SERVICE_KEY", ""),
             crm_key=os.environ.get("LEDGER_CRM_KEY", ""),
             documents_key=os.environ.get("LEDGER_DOCUMENTS_KEY", ""),
+            crm_url=os.environ.get("LEDGER_CRM_URL", ""),
+            documents_url=os.environ.get("LEDGER_DOCUMENTS_URL", ""),
         )
 
 

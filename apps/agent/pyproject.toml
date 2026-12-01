@@ -2,4 +2,13 @@
 name = "ledger-agent"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "ledger-contracts",
+    "langchain-ollama>=1,<2",
+    "langchain-openai>=1,<2",
+    "langchain-openrouter>=0.3,<1",
+]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"

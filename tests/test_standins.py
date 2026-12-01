@@ -35,17 +35,23 @@ class ServiceTransport(httpx.AsyncBaseTransport):
     def __init__(self, apps):
         self.transports = {name: httpx.ASGITransport(app=app) for name, app in apps.items()}
         self.after_authorization = None
+        self.after_snapshot = None
 
     async def handle_async_request(self, request):
         response = await self.transports[request.url.host].handle_async_request(request)
         if request.url.path == "/access/check" and response.is_success and self.after_authorization:
             await self.after_authorization()
+        if request.url.path == "/erp/snapshots" and response.is_success and self.after_snapshot:
+            await self.after_snapshot()
         return response
 
 
-class StandInHTTPTests(unittest.IsolatedAsyncioTestCase):
+class StandInCase(unittest.IsolatedAsyncioTestCase):
+    start_at = START
+
     async def asyncSetUp(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.directory = directory
         factories = {"erp": erp_app, "access": access_app, "crm": crm_app, "documents": documents_app}
         self.urls = {name: f"http://{name}" for name in factories}
         self.control = {"X-Ledger-Control": "test-control-key"}
@@ -63,7 +69,7 @@ class StandInHTTPTests(unittest.IsolatedAsyncioTestCase):
         for app in apps.values():
             app.state.http = self.client
         self.manifest = await bootstrap(
-            self.client, self.urls, self.control["X-Ledger-Control"], ANCHOR, START,
+            self.client, self.urls, self.control["X-Ledger-Control"], ANCHOR, self.start_at,
         )
         self.tokens = self.manifest["sessions"]
 
@@ -78,6 +84,8 @@ class StandInHTTPTests(unittest.IsolatedAsyncioTestCase):
             "http://erp/erp/snapshots", headers=auth(self.tokens[actor]), json={"account_id": "KT", **request},
         )
 
+
+class StandInHTTPTests(StandInCase):
     async def test_buyer_and_rep_see_different_entity_scopes(self):
         for actor, expected in (("buyer-a", {"KT-A"}), ("rep-west", {"KT-A", "KT-B"})):
             for reference in ("Kumar Traders", "KT"):
@@ -211,7 +219,7 @@ class SeparateProcessTest(unittest.TestCase):
         def start(*flags):
             process = subprocess.Popen(
                 [sys.executable, "-c", "from ledger_demo import main; main()",
-                 "--state-dir", str(state_dir), *flags], stdout=log, stderr=log,
+                 "--stand-ins-only", "--state-dir", str(state_dir), *flags], stdout=log, stderr=log,
             )
             self.addCleanup(stop, process)
             deadline = time.monotonic() + 20
