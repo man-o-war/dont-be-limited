@@ -27,10 +27,12 @@ def select_row(rows, reference, *, invoice=False):
             if len(unapplied) == 1:
                 return unapplied
         return list(rows.values())
-    if reference in rows:
-        return [rows[reference]]
+    reference = reference.casefold()
+    matches = [row for key, row in rows.items() if key.casefold() == reference]
+    if matches:
+        return matches
     if invoice:
-        return [row for row in rows.values() if row["display_number"] == reference]
+        return [row for row in rows.values() if str(row["display_number"]).casefold() == reference]
     return []
 
 
@@ -71,7 +73,7 @@ def terms_lines(entity, terms):
     return lines
 
 
-def render(plan: QuestionPlan, snapshots, excerpts):
+def render(plan: QuestionPlan, snapshots, excerpts, proposal=None):
     main = snapshots[-1]
     figures = main["figures"]
     policy = main["policy"]
@@ -177,7 +179,13 @@ def render(plan: QuestionPlan, snapshots, excerpts):
                 f"A finance {assessment['required_approver']} must approve."
             )
         lines.extend(terms_lines(entity, assessment["terms"]))
-        lines.append("This is an eligibility assessment.")
+        if proposal and proposal["status"] == "proposed":
+            info = {key: proposal[key] for key in ("proposal_id", "version", "status", "action", "basis")}
+            facts["proposal"] = info
+            status = "proposed"
+            lines.append(f"Draft proposal {info['proposal_id']} v{info['version']} is ready for finance review.")
+        else:
+            lines.append("This is an eligibility assessment.")
 
     if plan.evidence_ref or plan.quote_evidence:
         correspondence = [

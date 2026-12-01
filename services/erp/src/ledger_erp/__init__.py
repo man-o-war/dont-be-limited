@@ -1,21 +1,20 @@
 import json
-from dataclasses import dataclass
-from datetime import datetime, time, timedelta
-from hashlib import sha256
 from typing import Annotated, Literal
-from zoneinfo import ZoneInfo
 
 from fastapi import Depends, Header, HTTPException
 from pydantic import AwareDatetime
 
 from ledger_contracts.models import (
-    AccessContext, AccountRef, CreditMove, Directory, Entity, Event, Grant, RequestModel,
+    AccessContext, AccountRef, CreditMove, Directory, Entity, Event, RequestModel,
     Scope, SnapshotRequest, ValidateRequest,
 )
 from ledger_contracts.runtime import Bearer, Runtime, Settings, check_secret
 from ledger_contracts.store import DIRECTORY_SQL, EVENTS_SQL, Store, append_event, encode, micros, seed_directory
 
-from .projection import assess_terms, project, source_version
+from .projection import TERMS_CHANGE, assess_terms
+from .proposals import SCHEMA as PROPOSAL_SCHEMA, register_proposals
+from .snapshot import checked_inputs, snapshot_operation
+from .state import account_revision, active_territory, clock, demo_state, projection_state, require_current_grant
 
 
 SCHEMA = DIRECTORY_SQL + EVENTS_SQL + """
@@ -25,7 +24,7 @@ CREATE TABLE IF NOT EXISTS policy_versions (
     suspension_scope TEXT NOT NULL,
     recorded_at TEXT NOT NULL
 );
-"""
+""" + PROPOSAL_SCHEMA
 
 
 class DemoSeed(Directory):
@@ -46,46 +45,6 @@ class PolicyChange(RequestModel):
     interest_suspension_scope: Literal["account", "entity"]
 
 
-def demo_state(db):
-    row = db.execute("SELECT body FROM demo WHERE id = 1").fetchone()
-    if row is None:
-        raise HTTPException(404, "Demo is not initialized")
-    return json.loads(row["body"])
-
-
-def clock(state):
-    return datetime.fromisoformat(state["clock_at"])
-
-
-def projection_state(db):
-    state = demo_state(db)
-    version = db.execute(
-        "SELECT id, suspension_scope FROM policy_versions ORDER BY rowid DESC LIMIT 1"
-    ).fetchone()
-    if version:
-        state["policy"].update(id=version["id"], interest_suspension_scope=version["suspension_scope"])
-    return state
-
-
-def active_territory(db, account_id, now):
-    row = db.execute(
-        """SELECT body FROM events WHERE kind = 'territory_set' AND account_id = ?
-           AND effective <= ? AND recorded <= ? ORDER BY effective DESC, seq DESC LIMIT 1""",
-        (account_id, micros(now), micros(now)),
-    ).fetchone()
-    if row is None:
-        raise HTTPException(403, "Operation denied")
-    return Event.model_validate_json(row["body"])
-
-
-def require_current_grant(db, grant: Grant, now: datetime):
-    if grant.expires_at is not None and grant.expires_at <= now:
-        raise HTTPException(403, "Operation denied")
-    territory = active_territory(db, grant.account_id, now)
-    if grant.authority_revision != territory.id:
-        raise HTTPException(409, "Authority changed during the request")
-
-
 def event_account(db, event: Event) -> str | None:
     if event.entity_id:
         row = db.execute("SELECT account_id FROM entities WHERE id = ?", (event.entity_id,)).fetchone()
@@ -102,30 +61,12 @@ def event_account(db, event: Event) -> str | None:
 def append_events(db, events: list[Event], now: datetime):
     revisions = {}
     for event in events:
+        if event.kind == TERMS_CHANGE:
+            raise HTTPException(422, "Terms changes are recorded by proposal execution")
         if event.recorded_at > now:
             raise HTTPException(422, "Event is not yet recorded on the demo clock")
         revisions[event.id] = append_event(db, event, event_account(db, event))
     return revisions
-
-
-def read_cutoff(as_of: str | None, now: datetime, zone: ZoneInfo) -> datetime:
-    if as_of in (None, "today", "now"):
-        return now.astimezone(zone)
-    if as_of == "yesterday":
-        as_of = (now.astimezone(zone).date() - timedelta(days=1)).isoformat()
-    try:
-        if len(as_of) == 10:
-            day = datetime.strptime(as_of, "%Y-%m-%d").date()
-            result = datetime.combine(day + timedelta(days=1), time.min, zone) - timedelta(microseconds=1)
-        else:
-            result = datetime.fromisoformat(as_of)
-            if result.tzinfo is None:
-                raise ValueError
-    except (ValueError, OverflowError) as exc:
-        raise HTTPException(422, "Use a date or a timezone-aware timestamp") from exc
-    if result > now:
-        raise HTTPException(422, "Accounting cutoff is after the demo clock")
-    return result.astimezone(zone)
 
 
 def latest_credit(records, credit_id):
@@ -133,120 +74,6 @@ def latest_credit(records, credit_id):
         row for row in reversed(records)
         if row.get("credit_id") == credit_id and row["kind"] in {"credit_allocated", "credit_moved"}
     ), None)
-
-
-@dataclass
-class ProjectionInputs:
-    cutoff: datetime
-    entities: list[dict]
-    records: list[dict]
-    dispute_history: list[dict]
-    scheduled: list[dict]
-    quotes: dict[str, dict]
-    reporting_currency: str
-
-    def versions(self):
-        return [source_version(event) for event in [*self.records, *self.scheduled, *self.quotes.values()]]
-
-    def fingerprint_inputs(self):
-        return {
-            "business_date": self.cutoff.date().isoformat(),
-            "through_close": self.cutoff.time() == time.max,
-            "currency": self.reporting_currency,
-            "records": [event["id"] for event in self.records],
-            "disputes": [event["id"] for event in self.dispute_history],
-            "scheduled": [event["id"] for event in self.scheduled],
-            "quotes": [event["id"] for event in self.quotes.values()],
-        }
-
-    def figures(self, policy):
-        return project(
-            self.entities, self.records, self.dispute_history, self.scheduled, self.quotes,
-            self.reporting_currency, self.cutoff, policy,
-        )
-
-
-def projection_inputs(db, account_id, entity_ids, cutoff, report_currency, policy):
-    if report_currency not in policy["currency_minor_digits"]:
-        raise HTTPException(422, "Unsupported reporting currency")
-    placeholders = ",".join("?" for _ in entity_ids)
-    entities = [
-        dict(row) for row in db.execute(
-            f"SELECT id, account_id, currency FROM entities WHERE id IN ({placeholders}) ORDER BY id",
-            entity_ids,
-        )
-    ]
-    records, scheduled, disputes = [], [], []
-    cutoff_us = micros(cutoff)
-    account_suspension = policy["interest_suspension_scope"] == "account"
-    for row in db.execute(
-        f"""SELECT body, kind, entity_id, effective FROM events
-            WHERE account_id = ? AND recorded <= ?
-            AND (entity_id IN ({placeholders}) OR kind = 'territory_set'
-                 OR (? AND kind IN ('dispute_opened', 'dispute_closed')))
-            ORDER BY effective, seq""",
-        (account_id, cutoff_us, *entity_ids, account_suspension),
-    ):
-        visible = row["entity_id"] in entity_ids or row["kind"] == "territory_set"
-        if (
-            row["effective"] <= cutoff_us and row["kind"] in {"dispute_opened", "dispute_closed"}
-            and (account_suspension or visible)
-        ):
-            disputes.append(json.loads(row["body"]))
-        if visible:
-            if row["effective"] <= cutoff_us:
-                records.append(json.loads(row["body"]))
-            elif row["kind"] == "amendment_approved":
-                scheduled.append(json.loads(row["body"]))
-    currencies = {entity["currency"] for entity in entities} - {report_currency}
-    quotes = {}
-    if currencies:
-        for row in db.execute(
-            """SELECT body FROM events WHERE kind = 'fx_rate' AND effective <= ? AND recorded <= ?
-               ORDER BY effective, seq""",
-            (cutoff_us, cutoff_us),
-        ):
-            quote = json.loads(row["body"])
-            if (
-                quote["from_currency"] in currencies and quote["to_currency"] == report_currency
-                and quote["quote_on"] == cutoff.date().isoformat()
-            ):
-                quotes[quote["from_currency"]] = quote
-    return ProjectionInputs(cutoff, entities, records, disputes, scheduled, quotes, report_currency)
-
-
-def checked_inputs(db, request, grant, state, now):
-    require_current_grant(db, grant, now)
-    zone = ZoneInfo(state["timezone"])
-    policy = state["policy"]
-    cutoff = read_cutoff(request.as_of, now, zone)
-    statement = projection_inputs(
-        db, request.account_id, grant.entity_ids, cutoff,
-        request.reporting_currency or policy["report_currency"], policy,
-    )
-    assessment = None
-    if request.term_change:
-        target = request.term_change.entity_id
-        if target not in grant.entity_ids:
-            raise HTTPException(403, "Operation denied")
-        if request.as_of is None and grant.entity_ids == [target] and statement.reporting_currency == policy["report_currency"]:
-            assessment = statement
-        else:
-            assessment = projection_inputs(
-                db, request.account_id, [target], now.astimezone(zone), policy["report_currency"], policy,
-            )
-    basis = sha256(encode({
-        "fixture": state["fixture_id"], "anchor": state["anchor_date"], "policy": policy,
-        "actor": grant.actor_id, "role": grant.role, "authority": grant.authority_revision,
-        "entities": grant.entity_ids, "query": request.model_dump(mode="json"),
-        "statement": statement.fingerprint_inputs(),
-        "assessment": assessment.fingerprint_inputs() if assessment else None,
-    }).encode()).hexdigest()
-    return statement, assessment, basis
-
-
-def snapshot_operation(request: SnapshotRequest):
-    return "assess_terms" if request.term_change else "read"
 
 
 def create_app(settings: Settings | None = None):
@@ -260,6 +87,22 @@ def create_app(settings: Settings | None = None):
     def get_demo():
         with store.transaction() as db:
             return demo_state(db)
+
+    @app.get("/internal/erp/audit-counts", dependencies=control)
+    def audit_counts(account_id: str):
+        with store.transaction() as db:
+            counts = db.execute(
+                """SELECT count(*) AS proposal_versions, count(a.id) AS approval_records,
+                          count(a.consumed_at) AS consumed_approvals
+                   FROM proposals p
+                   LEFT JOIN proposal_approvals a ON a.proposal_id = p.id AND a.version = p.version
+                   WHERE p.account_id = ?""",
+                (account_id,),
+            ).fetchone()
+            terms = db.execute(
+                "SELECT count(*) FROM events WHERE account_id = ? AND kind = ?", (account_id, TERMS_CHANGE),
+            ).fetchone()[0]
+        return {**dict(counts), "terms_change_events": terms}
 
     @app.post("/internal/erp/bootstrap", dependencies=control)
     def bootstrap(seed: DemoSeed):
@@ -289,6 +132,14 @@ def create_app(settings: Settings | None = None):
             state["clock_at"] = update.clock_at.isoformat()
             db.execute("UPDATE demo SET body = ? WHERE id = 1", (encode(state),))
         return {"clock_at": state["clock_at"]}
+
+    @app.post("/internal/erp/events", dependencies=control)
+    def fixture_events(events: list[Event]):
+        fixture_kinds = {"invoice_issued", "receipt_posted", "receipt_allocated", "operational_terms", "limit_set", "fx_rate"}
+        if not events or any(event.source != "erp" or event.kind not in fixture_kinds for event in events):
+            raise HTTPException(422, "Provide supported ERP fixture events")
+        with store.transaction(write=True) as db:
+            return append_events(db, events, clock(demo_state(db)))
 
     @app.post("/internal/erp/policy", dependencies=control)
     def change_policy(change: PolicyChange):
@@ -347,9 +198,7 @@ def create_app(settings: Settings | None = None):
             state = projection_state(db)
             now = clock(state)
             statement, assessment, basis = checked_inputs(db, request, grant, state, now)
-            revision = db.execute(
-                "SELECT coalesce(max(seq), 0) FROM events WHERE account_id = ?", (request.account_id,)
-            ).fetchone()[0]
+            revision = account_revision(db, request.account_id)
 
         figures = statement.figures(state["policy"])
         term_assessment = None
@@ -445,4 +294,5 @@ def create_app(settings: Settings | None = None):
             revision = append_event(db, event, request.account_id)
         return {"event_id": request.event_id, "event_revision": revision}
 
+    register_proposals(runtime, store)
     return app

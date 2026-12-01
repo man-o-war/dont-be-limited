@@ -3,16 +3,17 @@ import json
 from time import perf_counter
 from uuid import uuid4
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from pydantic import Field, ValidationError
 
 from ledger_contracts.models import Grant, RequestModel, SnapshotRequest
 from ledger_contracts.runtime import Bearer, Runtime, Settings
 from ledger_contracts.store import Store, encode
 
+from .grounding import ALL_ENTITIES, ground_route, ground_scoped_record
 from .planner import (
-    PlannerError, QuestionPlan, build_planner, configure_model,
-    ground_term_assessment, mentioned_identifiers,
+    FOLLOW_UP, PROPOSAL_COMMAND, PlannerError, QuestionPlan, build_planner, configure_model,
+    ground_read_dates, ground_term_assessment, mentioned_identifiers,
 )
 from .render import render
 
@@ -47,6 +48,21 @@ def create_app(settings: Settings | None = None, *, planner=None, model_label=No
     app = runtime.app
     store = Store(settings.database, SCHEMA)
 
+    @app.middleware("http")
+    async def request_metrics(http_request, call_next):
+        response = await call_next(http_request)
+        if hasattr(http_request.state, "tool_trace"):
+            response.headers["X-Ledger-Request-Id"] = http_request.state.request_id
+            response.headers["X-Ledger-Tool-Calls"] = str(len(http_request.state.tool_trace))
+            response.headers["X-Ledger-Model-Calls"] = str(http_request.state.model_calls)
+        return response
+
+    def begin_request(http_request):
+        http_request.state.request_id = str(uuid4())
+        http_request.state.tool_trace = []
+        http_request.state.model_calls = 0
+        return http_request.state.tool_trace
+
     async def tool(token, trace, name, url, body):
         entry = {"tool": name, "input": body}
         trace.append(entry)
@@ -54,6 +70,15 @@ def create_app(settings: Settings | None = None, *, planner=None, model_label=No
         try:
             result = await runtime.post(url, body, {"Authorization": f"Bearer {token}"})
             entry["status"] = 200
+            if name == "crm.resolve":
+                entry["authorization"] = result["matches"]
+            if name == "erp.snapshot":
+                entry["snapshot"] = {
+                    key: result[key] for key in (
+                        "as_of", "clock_at", "account_revision", "authority_revision", "policy_id", "basis",
+                    )
+                }
+                entry["snapshot"]["entity_ids"] = [entity["id"] for entity in result["entities"]]
             return result
         except HTTPException as exc:
             entry["status"] = exc.status_code
@@ -112,9 +137,9 @@ def create_app(settings: Settings | None = None, *, planner=None, model_label=No
         }))["evidence"]
 
     @app.get("/agent/runs/{run_id}")
-    async def get_run(run_id: str, token: Bearer):
+    async def get_run(run_id: str, token: Bearer, http_request: Request):
+        authorization = begin_request(http_request)
         saved = read_run(run_id)
-        authorization = []
         await authorize_saved(saved, token, authorization)
         return {
             "status": "replayed", "original": saved["response"], "trace": saved["trace"],
@@ -122,9 +147,9 @@ def create_app(settings: Settings | None = None, *, planner=None, model_label=No
         }
 
     @app.post("/agent/ask")
-    async def ask(request: Ask, token: Bearer):
+    async def ask(request: Ask, token: Bearer, http_request: Request):
         started = perf_counter()
-        trace = []
+        trace = begin_request(http_request)
         hints = {}
         recent = conversation_runs(request.conversation_id, latest_only=True)
         if recent:
@@ -135,11 +160,28 @@ def create_app(settings: Settings | None = None, *, planner=None, model_label=No
         if request.account_ref:
             hints = {**hints, "requested_account": request.account_ref}
         try:
+            http_request.state.model_calls += 1
             plan = QuestionPlan.model_validate(await planner(request.question, hints))
         except PlannerError as exc:
             raise HTTPException(exc.status_code, str(exc)) from exc
         except ValidationError as exc:
             raise HTTPException(502, "The model could not produce a valid ledger plan") from exc
+        raw_plan = plan.model_dump(mode="json")
+        aliases = hints.get("account_aliases", [hints.get("account_ref", "").casefold()])
+        use_history = recent and all(
+            not ref or ref.casefold() in aliases for ref in (request.account_ref, plan.account_ref)
+        )
+        all_entities = bool(ALL_ENTITIES.search(request.question))
+        if all_entities or (plan.entity_ref and plan.entity_ref.casefold() in {
+            *aliases, *(ref.casefold() for ref in (request.account_ref, plan.account_ref) if ref),
+        }):
+            plan.entity_ref = None
+        keep_entity = bool(use_history and not all_entities)
+        same_entity = use_history and (
+            not plan.entity_ref or plan.entity_ref.casefold() == hints.get("entity_ref", "").casefold()
+        )
+        ground_route(plan, request.question, hints if same_entity else {})
+        ground_read_dates(plan, request.question, hints if same_entity else {})
         if "replay" in plan.intents:
             if plan.replay_run_id:
                 saved = read_run(plan.replay_run_id)
@@ -163,18 +205,29 @@ def create_app(settings: Settings | None = None, *, planner=None, model_label=No
         if not plan.intents or plan.clarification:
             return clarification("Which account, billing entity, or accounting date should I use?")
 
+        if not plan.evidence_ref and {"terms", "assess_terms"}.intersection(plan.intents):
+            if "email" in request.question.casefold():
+                plan.evidence_ref = "email"
+        create_draft = bool(PROPOSAL_COMMAND.match(request.question)) and "assess_terms" in plan.intents
         if "assess_terms" in plan.intents:
             ground_term_assessment(plan, request.question)
-        account = plan.account_ref or request.account_ref or hints.get("account_ref")
-        use_history = recent and not request.account_ref and (
-            not plan.account_ref or plan.account_ref == hints.get("account_ref")
-        )
-        entity_reference = plan.entity_ref or (hints.get("entity_ref") if use_history else None)
+            if create_draft and plan.terms_start_on and str(plan.terms_start_on) not in request.question:
+                plan.terms_start_on = None
+        account = request.account_ref or plan.account_ref or hints.get("account_ref")
+        entity_reference = plan.entity_ref or (hints.get("entity_ref") if keep_entity else None)
+        if same_entity:
+            for key in ("invoice_ref", "receipt_id", "credit_id"):
+                if getattr(plan, key) is None and key in hints:
+                    setattr(plan, key, hints[key])
+            if plan.reporting_currency is None and FOLLOW_UP.search(request.question):
+                plan.reporting_currency = hints.get("reporting_currency")
         if not account and not entity_reference:
             return clarification("Which account or billing entity should I look up?")
+        mentions = mentioned_identifiers(request.question)
+        if request.account_ref and keep_entity and hints.get("entity_ref") and not mentions:
+            mentions = [hints["entity_ref"]]
         resolved = await tool(token, trace, "crm.resolve", f"{settings.crm_url}/crm/resolve", {
-            "reference": entity_reference or account,
-            "mentioned_ids": mentioned_identifiers(request.question),
+            "reference": request.account_ref or entity_reference or account, "mentioned_ids": mentions,
         })
         if len(resolved["matches"]) != 1:
             return clarification("Which account did you mean?")
@@ -211,22 +264,27 @@ def create_app(settings: Settings | None = None, *, planner=None, model_label=No
         except ValidationError as exc:
             raise HTTPException(422, "The requested dates or terms are invalid") from exc
 
-        if use_history:
-            prior_references = {key: hints[key] for key in ("invoice_ref", "receipt_id", "credit_id") if key in hints}
-            for key, value in prior_references.items():
-                if getattr(plan, key) is None and (not plan.entity_ref or plan.entity_ref == hints.get("entity_ref")):
-                    setattr(plan, key, value)
-
+        proposal = None
         for attempt in range(2):
             try:
                 results = await snapshots(queries, token, trace)
                 excerpts = await evidence_for(plan, results[-1], token, trace)
-                validation = await tool(token, trace, "erp.validate", f"{settings.erp_url}/erp/validate", {
-                    "snapshots": [
-                        {"query": query, "basis": result["basis"]}
-                        for query, result in zip(queries, results, strict=True)
-                    ],
-                })
+                proofs = [
+                    {"query": query, "basis": result["basis"]}
+                    for query, result in zip(queries, results, strict=True)
+                ]
+                if create_draft:
+                    proposal = await tool(token, trace, "erp.propose", f"{settings.erp_url}/erp/proposals", {
+                        "account_id": scope["account_id"], **queries[0]["term_change"], "snapshot_proof": proofs[0],
+                    })
+                    results[-1]["assessment"] = {
+                        **proposal["assessment"], "source_versions": proposal["basis"]["source_versions"],
+                    }
+                    validation = {"clock_at": proposal["basis"]["assessed_at"], "current": [True]}
+                else:
+                    validation = await tool(token, trace, "erp.validate", f"{settings.erp_url}/erp/validate", {
+                        "snapshots": proofs,
+                    })
                 trace[-1]["version_check"] = validation
                 if all(validation["current"]):
                     break
@@ -236,7 +294,8 @@ def create_app(settings: Settings | None = None, *, planner=None, model_label=No
             if attempt == 1:
                 raise HTTPException(409, "The ledger changed again while answering. Please retry.")
 
-        response, next_hints = render(plan, results, excerpts)
+        ground_scoped_record(plan, request.question, results[-1]["figures"])
+        response, next_hints = render(plan, results, excerpts, proposal)
         if not response["answer"]:
             return clarification("Which ledger detail should I look up?")
         run_id, conversation_id = str(uuid4()), request.conversation_id or str(uuid4())
@@ -255,13 +314,17 @@ def create_app(settings: Settings | None = None, *, planner=None, model_label=No
             "entity_ids": scope["entity_ids"],
             "hints": {
                 "account_ref": scope["account_id"],
+                "account_aliases": [scope["account_id"].casefold(), scope["name"].casefold()],
                 **({"entity_ref": scope["entity_ids"][0]} if len(scope["entity_ids"]) == 1 else {}),
+                **({"as_of": plan.as_of} if plan.as_of not in (None, "today", "now", "yesterday") else {}),
+                **({"reporting_currency": plan.reporting_currency} if plan.reporting_currency else {}),
                 **next_hints,
             },
             "response": response, "snapshots": results,
             "trace": {
                 "planner": model_label or {"provider": "test"},
-                "model_calls": 1, "tools": trace, "plan": plan.model_dump(mode="json"),
+                "model_calls": http_request.state.model_calls, "tools": trace,
+                "raw_plan": raw_plan, "plan": plan.model_dump(mode="json"),
                 "latency_ms": round((perf_counter() - started) * 1000, 2),
             },
         }

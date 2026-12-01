@@ -81,13 +81,14 @@ async def bootstrap(client, urls, control_key, anchor_date=None, start_at=None):
     }
 
 
-def start_services(state_dir, processes, model):
+def start_services(state_dir, processes, model, *, factories=None, output=None):
+    factories = factories or {}
     control_key = token_urlsafe(32)
     service_keys = {name: token_urlsafe(32) for name in ("access", "crm", "documents")}
     with ExitStack() as stack:
         sockets = {}
         urls = {}
-        names = SERVICES + (("agent",) if model else ())
+        names = SERVICES + (("agent",) if model or "agent" in factories else ())
         for name in names:
             bound = stack.enter_context(socket.socket())
             bound.bind(("127.0.0.1", 0))
@@ -104,7 +105,8 @@ def start_services(state_dir, processes, model):
                 "LEDGER_DOCUMENTS_URL": urls["documents"],
             }
             if name == "agent":
-                env.update(model.child_env())
+                if model:
+                    env.update(model.child_env())
                 for key in ("LEDGER_CONTROL_KEY", "LEDGER_SERVICE_KEY", "LEDGER_CRM_KEY", "LEDGER_DOCUMENTS_KEY"):
                     env.pop(key, None)
             else:
@@ -114,8 +116,10 @@ def start_services(state_dir, processes, model):
                 env["LEDGER_CRM_KEY"] = service_keys["crm"]
                 env["LEDGER_DOCUMENTS_KEY"] = service_keys["documents"]
             processes.append(subprocess.Popen(
-                [sys.executable, "-m", "ledger_demo.serve", f"ledger_{name}", str(fd)],
-                env=env, stdin=subprocess.DEVNULL, pass_fds=(fd,), start_new_session=True,
+                [sys.executable, "-m", "ledger_demo.serve",
+                 factories.get(name, f"ledger_{name}:create_app"), str(fd)],
+                env=env, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
+                pass_fds=(fd,), start_new_session=True,
             ))
     return urls, control_key
 

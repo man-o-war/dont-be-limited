@@ -36,6 +36,7 @@ class ServiceTransport(httpx.AsyncBaseTransport):
         self.transports = {name: httpx.ASGITransport(app=app) for name, app in apps.items()}
         self.after_authorization = None
         self.after_snapshot = None
+        self.after_execution = None
 
     async def handle_async_request(self, request):
         response = await self.transports[request.url.host].handle_async_request(request)
@@ -43,6 +44,8 @@ class ServiceTransport(httpx.AsyncBaseTransport):
             await self.after_authorization()
         if request.url.path == "/erp/snapshots" and response.is_success and self.after_snapshot:
             await self.after_snapshot()
+        if request.url.path.endswith("/execute") and response.is_success and self.after_execution:
+            await self.after_execution()
         return response
 
 
@@ -56,14 +59,16 @@ class StandInCase(unittest.IsolatedAsyncioTestCase):
         self.urls = {name: f"http://{name}" for name in factories}
         self.control = {"X-Ledger-Control": "test-control-key"}
         apps = {}
+        self.settings = {}
         for name, factory in factories.items():
-            apps[name] = factory(Settings(
+            self.settings[name] = Settings(
                 database=directory / f"{name}.sqlite",
                 erp_url=self.urls["erp"], access_url=self.urls["access"],
                 control_key=self.control["X-Ledger-Control"],
                 service_key=f"{'access' if name == 'erp' else name}-key",
                 crm_key="crm-key", documents_key="documents-key",
-            ))
+            )
+            apps[name] = factory(self.settings[name])
         self.transport = ServiceTransport(apps)
         self.client = await self.enterAsyncContext(httpx.AsyncClient(transport=self.transport))
         for app in apps.values():

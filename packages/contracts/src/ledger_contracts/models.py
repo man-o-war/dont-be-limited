@@ -32,7 +32,7 @@ class Scope(AccountRef):
     entity_ids: list[str] | None = None
 
 
-Operation = Literal["read", "correct_ledger", "assess_terms"]
+Operation = Literal["read", "correct_ledger", "assess_terms", "view_proposal", "approve_terms", "execute_terms"]
 
 
 class AccessCheck(Scope):
@@ -42,6 +42,7 @@ class AccessCheck(Scope):
 class Grant(RequestModel):
     account_id: str
     actor_id: str
+    session_id: str
     role: Literal["buyer", "rep", "analyst", "controller"]
     entity_ids: list[str]
     operation: Operation
@@ -94,6 +95,19 @@ class TermChange(RequestModel):
     terms_start_on: date | None = None
 
 
+class ProposalVersion(RequestModel):
+    version: int = Field(gt=0)
+
+
+class ExecutionRequest(ProposalVersion):
+    approval_id: str = Field(min_length=1)
+    command_key: str = Field(min_length=1, max_length=128)
+
+
+class ApprovalGrantRequest(Scope):
+    session_id: str
+
+
 class SnapshotRequest(Scope):
     as_of: str | None = None
     reporting_currency: str | None = None
@@ -103,6 +117,12 @@ class SnapshotRequest(Scope):
 class SnapshotProof(RequestModel):
     query: SnapshotRequest
     basis: str
+
+
+class ProposalRequest(AccountRef, TermChange):
+    proposal_id: str | None = None
+    replaces_version: int | None = Field(default=None, gt=0)
+    snapshot_proof: SnapshotProof | None = None
 
 
 class ValidateRequest(RequestModel):

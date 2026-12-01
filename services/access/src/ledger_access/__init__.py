@@ -1,9 +1,10 @@
 from secrets import token_urlsafe
+from typing import Annotated
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, Header, HTTPException
 
-from ledger_contracts.models import AccessCheck, AccessContext, Grant, Session
-from ledger_contracts.runtime import Bearer, Runtime, Settings
+from ledger_contracts.models import AccessCheck, AccessContext, ApprovalGrantRequest, Grant, Session
+from ledger_contracts.runtime import Bearer, Runtime, Settings, check_secret
 from ledger_contracts.store import Store, encode
 
 
@@ -52,12 +53,37 @@ def create_app(settings: Settings | None = None):
 
     @app.post("/access/check", response_model=Grant)
     async def check(request: AccessCheck, token: Bearer):
-        session = load_session(token)
+        return await scoped_grant(request, load_session(token))
+
+    @app.post("/internal/access/approval-grant", response_model=Grant)
+    async def approval_grant(
+        request: ApprovalGrantRequest,
+        key: Annotated[str | None, Header(alias="X-Ledger-Service")] = None,
+    ):
+        check_secret(key, settings.service_key)
+        with store.transaction() as db:
+            row = db.execute("SELECT body FROM sessions WHERE id = ?", (request.session_id,)).fetchone()
+        if row is None:
+            raise HTTPException(403, "Operation denied")
+        session = Session.model_validate_json(row["body"])
+        return await scoped_grant(
+            AccessCheck(account_id=request.account_id, entity_ids=request.entity_ids, operation="approve_terms"),
+            session,
+        )
+
+    async def scoped_grant(request: AccessCheck, session: Session):
         if request.operation == "correct_ledger" and (
             session.role not in {"analyst", "controller"} or not session.can_correct_ledger
         ):
             raise HTTPException(403, "Operation denied")
         if request.operation == "assess_terms" and session.role != "rep":
+            raise HTTPException(403, "Operation denied")
+        if request.operation == "view_proposal" and session.role == "buyer":
+            raise HTTPException(403, "Operation denied")
+        if request.operation in {"approve_terms", "execute_terms"} and (
+            session.role not in {"analyst", "controller"}
+            or (request.operation == "execute_terms" and not session.can_execute)
+        ):
             raise HTTPException(403, "Operation denied")
         result = await runtime.post(
             f"{settings.erp_url}/internal/erp/context", {"account_id": request.account_id},
@@ -70,6 +96,8 @@ def create_app(settings: Settings | None = None):
             allowed = account_entities.intersection(session.entity_ids)
         elif context.territory in session.territories:
             allowed = account_entities
+        elif request.operation in {"approve_terms", "execute_terms"}:
+            raise HTTPException(403, "Operation denied")
         else:
             expirations = [
                 grant.expires_at for grant in session.delegations
@@ -83,7 +111,7 @@ def create_app(settings: Settings | None = None):
         if not requested or not requested.issubset(allowed):
             raise HTTPException(403, "Operation denied")
         return Grant(
-            account_id=request.account_id, actor_id=session.actor_id, role=session.role,
+            account_id=request.account_id, actor_id=session.actor_id, session_id=session.id, role=session.role,
             entity_ids=sorted(requested), operation=request.operation,
             territory=context.territory, owner_actor_id=context.owner_actor_id,
             authority_revision=context.authority_revision,

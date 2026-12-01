@@ -5,6 +5,9 @@ from itertools import pairwise
 
 
 DAY = timedelta(days=1)
+TERMS_CHANGE = "term_change_executed"
+APPROVED_TERMS = {"amendment_approved", TERMS_CHANGE}
+OPERATIONAL_TERMS = {"operational_terms", TERMS_CHANGE}
 
 
 def event_day(record, zone):
@@ -71,10 +74,10 @@ def source_version(record):
 
 def terms_for(entity_id, records, scheduled, cutoff):
     applicable = [event for event in records if event.get("entity_id") == entity_id]
-    approved = [event for event in applicable if event["kind"] == "amendment_approved"]
+    approved = [event for event in applicable if event["kind"] in APPROVED_TERMS]
     contractual = approved or [event for event in applicable if event["kind"] == "base_terms"]
     governing = contractual[-1] if contractual else None
-    operational = next((event for event in reversed(applicable) if event["kind"] == "operational_terms"), None)
+    operational = next((event for event in reversed(applicable) if event["kind"] in OPERATIONAL_TERMS), None)
     tied = governing is not None and any(
         datetime.fromisoformat(event["effective_at"]) == datetime.fromisoformat(governing["effective_at"])
         and event["term_days"] != governing["term_days"]
@@ -88,7 +91,7 @@ def terms_for(entity_id, records, scheduled, cutoff):
     ]
     future = [
         event for event in scheduled
-        if event.get("entity_id") == entity_id and event["kind"] == "amendment_approved"
+        if event.get("entity_id") == entity_id and event["kind"] in APPROVED_TERMS
         and datetime.fromisoformat(event["effective_at"]) > cutoff
     ]
     return {
@@ -230,7 +233,10 @@ def assess_terms(change, snapshot, records, cutoff, policy):
         blockers.append("open_dispute")
     if terms["pending"]:
         blockers.append("pending_change")
-    if terms["conflict"]:
+    if terms["conflict"] or any(
+        event_day(event, cutoff.tzinfo) == start and event["term_days"] != change.term_days
+        for event in terms["future"]
+    ):
         blockers.append("terms_conflict")
     elif terms["governing"] is None:
         blockers.append("missing_governing_terms")
@@ -254,5 +260,7 @@ def assess_terms(change, snapshot, records, cutoff, policy):
         "assessed_at": cutoff.isoformat(), "status": "blocked" if blockers else "eligible",
         "blockers": blockers, "required_approver": approver,
         "exposure_minor": exposure, "currency": conversion["currency"],
+        "open_minor": row["open_minor"], "overdue_minor": row["overdue_minor"],
+        "native_currency": row["currency"],
         "terms": terms, "limit_id": limit["id"] if limit else None,
     }

@@ -1,6 +1,8 @@
 import asyncio
 import json
+import sqlite3
 import unittest
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -149,6 +151,51 @@ class AgentHTTPTests(AgentCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json(), {"detail": "Operation denied"})
 
+    async def test_explicit_chat_creates_a_draft_while_eligibility_stays_read_only(self):
+        self.plans.extend([
+            {"intents": ["assess_terms"], "account_ref": "KT"},
+            {"intents": ["assess_terms"], "account_ref": "KT"},
+        ])
+        advisory = (await self.question(
+            "Can I request 30-day terms for KT-A from 2030-01-06?",
+        )).raise_for_status().json()
+        self.assertEqual(advisory["status"], "eligible")
+        self.assertNotIn("proposal", advisory["facts"])
+
+        saved = (await self.question(
+            "Create a proposal for 30-day terms for KT-A from 2030-01-06.",
+        )).raise_for_status().json()
+        self.assertEqual(saved["status"], "proposed")
+        draft = saved["facts"]["proposal"]
+        self.assertEqual(draft["action"]["terms_start_on"], "2030-01-06")
+        record = (await self.run_record(saved["run_id"])).json()
+        self.assertEqual(record["trace"]["model_calls"], 1)
+        self.assertEqual(record["trace"]["tools"][-1]["tool"], "erp.propose")
+        with closing(sqlite3.connect(self.settings["erp"].database)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM proposals").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM proposal_approvals").fetchone()[0], 0)
+
+    async def test_chat_retries_snapshot_after_correction_and_saves_one_current_draft(self):
+        async def after_snapshot():
+            self.transport.after_snapshot = None
+            await self.correct_credit()
+
+        self.transport.after_snapshot = after_snapshot
+        self.plans.append({"intents": ["statement", "assess_terms"], "account_ref": "KT"})
+        result = (await self.question(
+            "Create a proposal for 30-day terms for KT-A from 2030-01-06 and show the current balance.",
+        )).raise_for_status().json()
+        self.assertEqual(result["status"], "proposed")
+        self.assertEqual(result["facts"]["statement"]["KT-A"]["overdue_minor"], 8000000)
+        self.assertEqual(result["facts"]["assessment"]["overdue_minor"], 8000000)
+        self.assertEqual(len(self.planner_inputs), 1)
+        record = (await self.run_record(result["run_id"])).json()
+        self.assertEqual([
+            step["status"] for step in record["trace"]["tools"] if step["tool"] == "erp.propose"
+        ], [409, 200])
+        with closing(sqlite3.connect(self.settings["erp"].database)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM proposals").fetchone()[0], 1)
+
     async def test_scoped_invoice_and_follow_up_reuses_only_refs(self):
         plan = {"intents": ["invoice"], "account_ref": "KT", "invoice_ref": "101", "as_of": "2029-12-29"}
         self.plans.extend([plan, plan, {**plan, "entity_ref": "KT-B"}, {"intents": ["receipt"], "as_of": "2029-12-29"}])
@@ -164,6 +211,81 @@ class AgentHTTPTests(AgentCase):
         self.assertEqual(followup["facts"]["receipt"]["unapplied_minor"], 10000)
         self.assertEqual(self.planner_inputs[-1][1]["receipt_id"], "RB1")
         self.assertNotIn("amount_minor", self.planner_inputs[-1][1])
+
+    async def test_followup_keeps_reporting_currency_and_refreshes_explicit_current_cutoff(self):
+        self.plans.extend([
+            {"intents": ["statement"], "reporting_currency": "INR"},
+            {"intents": ["statement"]},
+            {"intents": ["statement"], "as_of": "2029-12-29"},
+        ])
+        previous = (await self.question(
+            "Show both entities in INR on 2029-12-29.", account_ref="KT",
+        )).raise_for_status().json()
+        followup = await self.question(
+            "Show the same total.", conversation_id=previous["conversation_id"],
+        )
+        self.assertEqual(followup.headers["X-Ledger-Model-Calls"], "1")
+        result = followup.raise_for_status().json()
+        self.assertEqual(result["as_of"], previous["as_of"])
+        self.assertEqual(result["facts"]["conversion"]["gross_minor"], 14000000)
+        await self.correct_credit()
+        current = (await self.question(
+            "What is that same total now?", conversation_id=previous["conversation_id"],
+        )).raise_for_status().json()
+        self.assertEqual(current["as_of"], "2030-01-02T12:00:00+05:30")
+        self.assertEqual(current["facts"]["conversion"]["gross_minor"], 14100000)
+
+    async def test_grounding_recovers_missing_invoice_number_and_narrow_scope(self):
+        self.plans.extend([
+            {"intents": ["invoice"], "entity_ref": "KT", "invoice_ref": "102"},
+            {"intents": ["statement", "receipt"], "entity_ref": "KT"},
+            {"intents": ["receipt"], "entity_ref": "KT"},
+        ])
+        buyer = (await self.question(
+            "Show my invoice 101 on 2029-12-29.", "buyer-a", account_ref="KT",
+        )).raise_for_status().json()
+        self.assertEqual(buyer["facts"]["invoice"]["invoice_id"], "A1")
+        self.assertNotIn("KT-B", json.dumps(buyer))
+
+        first = (await self.question(
+            "How much was outstanding on A2 at 2029-12-24 close?", account_ref="KT",
+        )).raise_for_status().json()
+        self.assertEqual(first["facts"]["invoice"]["open_minor"], 4000000)
+        second = (await self.question(
+            "And after the advance was allocated on 2029-12-25?", conversation_id=first["conversation_id"],
+        )).raise_for_status().json()
+        self.assertEqual(second["facts"]["invoice"]["invoice_id"], "A2")
+        self.assertEqual(second["facts"]["invoice"]["open_minor"], 3000000)
+
+    async def test_read_question_does_not_turn_into_a_terms_assessment(self):
+        incorrect = {
+            "intents": ["assess_terms"], "entity_ref": "KT", "term_days": 45,
+            "terms_start_on": "2029-12-29",
+        }
+        self.plans.extend([incorrect, incorrect, incorrect])
+        reply = await self.question(
+            "Does the email make KT-A's 45-day terms effective on 2029-12-29?", account_ref="KT",
+        )
+        self.assertEqual(reply.headers["X-Ledger-Model-Calls"], "1")
+        result = reply.raise_for_status().json()
+        self.assertEqual(result["facts"]["terms"]["KT-A"]["governing"]["id"], "D2")
+        self.assertIn("correspondence is evidence only", result["answer"])
+        self.assertNotIn("assessment", result["facts"])
+        record = (await self.run_record(result["run_id"])).raise_for_status().json()
+        self.assertEqual(record["trace"]["raw_plan"]["intents"], ["assess_terms"])
+        self.assertEqual(record["trace"]["plan"]["intents"], ["terms"])
+
+        converted = (await self.question(
+            "Show gross principal for both entities in INR as of 2029-12-29.", account_ref="KT",
+        )).raise_for_status().json()
+        self.assertEqual(converted["facts"]["conversion"]["gross_minor"], 14000000)
+        self.assertNotIn("assessment", converted["facts"])
+
+        no_quote = (await self.question(
+            "Show the 2029-12-30 gross amount converted to INR.", account_ref="KT",
+        )).raise_for_status().json()
+        self.assertEqual(no_quote["facts"]["conversion"]["status"], "missing_rate")
+        self.assertIsNone(no_quote["facts"]["conversion"]["gross_minor"])
 
     async def test_compares_two_cutoffs_and_validates_in_one_call(self):
         await self.correct_credit()
@@ -199,6 +321,7 @@ class AgentHTTPTests(AgentCase):
         self.assertEqual(blocked["status"], "blocked")
         self.assertIn("start_date_not_prospective", blocked["facts"]["assessment"]["blockers"])
         self.assertIn("correspondence is evidence only", blocked["answer"])
+        self.assertNotIn("proposal", blocked["facts"])
         quoted = (await self.question("Show the email excerpt about terms")).raise_for_status().json()
         self.assertEqual(quoted["facts"]["excerpts"][0]["id"], "MAIL-1")
         self.assertIn("approved", quoted["facts"]["terms"]["KT-A"]["governing"]["kind"])
